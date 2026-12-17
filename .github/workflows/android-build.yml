@@ -1,0 +1,77 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_PASSWORD: qingji2026
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Configure Android SDK and Bubblewrap
+        run: |
+          set -e
+          echo "JAVA_HOME=$JAVA_HOME"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDKM="$(command -v sdkmanager || true)"
+          if [ -z "$SDKM" ]; then
+            SDKM="$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)"
+          fi
+          echo "sdkmanager=$SDKM"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-36" "build-tools;36.1.0" > /tmp/sdkm.log 2>&1 || (tail -30 /tmp/sdkm.log; exit 1)
+          mkdir -p ~/.bubblewrap
+          printf '{"jdkPath":"%s","androidSdkPath":"%s"}\n' "$JAVA_HOME" "$ANDROID_HOME" > ~/.bubblewrap/config.json
+          npm install -g @bubblewrap/cli
+
+      - name: Generate TWA project
+        working-directory: android
+        run: bubblewrap update --manifest=twa-manifest.json --skipVersionUpgrade
+
+      - name: Prepare signing key
+        working-directory: android
+        run: |
+          set -eo pipefail
+          if [ -f ../signing/android.keystore.b64 ]; then
+            base64 -d ../signing/android.keystore.b64 > android.keystore
+          else
+            keytool -genkeypair -v -keystore android.keystore -alias qingji -keyalg RSA -keysize 2048 -validity 10000 -storepass "$KEYSTORE_PASSWORD" -keypass "$KEYSTORE_PASSWORD" -dname "CN=Qingji, OU=Personal, O=Qingji, C=CN"
+            mkdir -p ../signing
+            base64 -w0 android.keystore > ../signing/android.keystore.b64
+          fi
+          keytool -list -v -keystore android.keystore -storepass "$KEYSTORE_PASSWORD" | grep 'SHA256:' | head -1 | sed 's/.*SHA256: //' | tr -d ':' | tr 'A-F' 'a-f' > fingerprint.txt
+          echo "SHA256 fingerprint: $(cat fingerprint.txt)"
+
+      - name: Build signed APK
+        working-directory: android
+        env:
+          BUBBLEWRAP_KEYSTORE_PASSWORD: qingji2026
+          BUBBLEWRAP_KEY_PASSWORD: qingji2026
+        run: bubblewrap build --skipPwaValidation
+
+      - name: Upload APK + fingerprint
+        uses: actions/upload-artifact@v4
+        with:
+          name: qingji-apk
+          path: |
+            android/app-release-signed.apk
+            android/fingerprint.txt
+            signing/android.keystore.b64
