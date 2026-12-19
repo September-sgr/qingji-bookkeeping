@@ -42,6 +42,8 @@ jobs:
           printf '{"jdkPath":"%s","androidSdkPath":"%s"}\n' "$JAVA_HOME" "$ANDROID_HOME" > ~/.bubblewrap/config.json
           npm install -g @bubblewrap/cli
 
+      - name: Work around Bubblewrap Android SDK validation
+        run: sudo mkdir -p "$ANDROID_HOME/bin"
       - name: Generate TWA project
         working-directory: android
         run: bubblewrap update --manifest=twa-manifest.json --skipVersionUpgrade
@@ -75,3 +77,4 @@ jobs:
             android/app-release-signed.apk
             android/fingerprint.txt
             signing/android.keystore.b64
+
