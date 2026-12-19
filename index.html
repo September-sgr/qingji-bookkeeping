@@ -219,6 +219,22 @@ input[type=range]{width:100%;accent-color:var(--accent2)}
 .swatches{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .swatches button{width:22px;height:22px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0}
 .swatches button.on{border-color:var(--text);transform:scale(1.12)}
+/* ---------- 每日花销 / 默认账户 ---------- */
+.daily{background:var(--card);border-radius:20px;padding:4px 14px;box-shadow:var(--shadow)}
+.day-row{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;background:none;border:0;border-bottom:1px solid var(--line);padding:10px 0;text-align:left;color:var(--text);cursor:pointer;font-family:inherit}
+.day-row:last-child{border-bottom:0}
+.day-row .ld{display:flex;flex-direction:column;gap:2px;min-width:0}
+.day-row .ld b{font-size:13px}
+.day-row .ld span{font-size:10px;color:var(--muted)}
+.day-row .rd{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0}
+.day-row .rd b{font-size:14px;font-variant-numeric:tabular-nums}
+.day-row .dbar{display:block;width:90px;height:4px;border-radius:4px;background:var(--chip);overflow:hidden}
+.day-row .dbar i{display:block;height:100%;border-radius:4px;background:var(--accent2)}
+.defstar{background:none;border:0;font-size:17px;line-height:1;color:var(--accent);cursor:pointer;padding:2px 4px;font-family:inherit}
+.defstar.off{color:var(--muted);opacity:.55}
+.acc-def-btn{border:0;background:var(--soft);color:var(--accent);border-radius:10px;font-size:11px;font-weight:600;padding:6px 8px;cursor:pointer;font-family:inherit;white-space:nowrap}
+.acc-def-btn:disabled{opacity:.75;color:var(--accent);cursor:default}
+.field .acc-right{display:flex;align-items:center;justify-content:flex-end;gap:6px;min-width:0;flex:1}
 </style>
 </head>
 <body>
@@ -303,9 +319,11 @@ function normalize(s){
     else { if(!o.accountId) o.accountId=firstAcc; }
     return o;
   });
+  if(!S_accounts_has(out.accounts, out.settings.defaultAccountId)) out.settings.defaultAccountId = out.accounts[0].id;
   out.version=2;
   return out;
 }
+function S_accounts_has(list, id){ return !!id && list.some(a=>a.id===id); }
 function load(){
   try{ const s=JSON.parse(localStorage.getItem(KEY)); if(!s||!s.tx) return normalize(DEFAULT);
     return normalize(s);
@@ -314,6 +332,11 @@ function load(){
 let S = load();
 function save(){ localStorage.setItem(KEY, JSON.stringify(S)); }
 function accMeta(id){ return S.accounts.find(a=>a.id===id) || {id:'', n:'未知账户', i:'💳', c:'#94a3b8'}; }
+function defaultAccId(){
+  const id=S.settings && S.settings.defaultAccountId;
+  if(id && S.accounts.some(a=>a.id===id)) return id;
+  return S.accounts[0]?.id || '';
+}
 function accBalance(id){
   let b=(S.accounts.find(a=>a.id===id)?.init)||0;
   for(const t of S.tx){
@@ -402,6 +425,31 @@ function todayData(){
   let exp=0; for(const t of S.tx){ if(t.type==='expense' && todayStr(new Date(t.ts))===key) exp+=t.amount; }
   return exp;
 }
+function dailyExpenseData(mk){
+  const map={};
+  for(const t of S.tx){
+    if(t.type!=='expense' || monthKey(t.ts)!==mk) continue;
+    const k=todayStr(new Date(t.ts));
+    const x=map[k]||(map[k]={day:k,amount:0,count:0});
+    x.amount+=t.amount; x.count++;
+  }
+  return Object.values(map).sort((a,b)=>b.day.localeCompare(a.day));
+}
+function dayLabelOf(k){
+  const tk=todayStr();
+  if(k===tk) return '今天';
+  if(k===todayStr(new Date(Date.now()-86400000))) return '昨天';
+  const p=k.split('-').map(Number);
+  return p[1]+'月'+p[2]+'日';
+}
+function dayRow(d,max){
+  const dt=new Date(d.day+'T00:00:00');
+  const wd='日一二三四五六'[dt.getDay()];
+  return `<button class="day-row" data-day="${d.day}">
+    <div class="ld"><b>${dayLabelOf(d.day)}</b><span>${d.day.slice(5).replace('-','/')} · 周${wd} · ${d.count} 笔</span></div>
+    <div class="rd"><b>¥${fmt(d.amount)}</b><span class="dbar"><i style="width:${max>0?Math.max(3,Math.round(d.amount/max*100)):0}%"></i></span></div>
+  </button>`;
+}
 
 /* ==================== 渲染：首页 ==================== */
 function renderHome(){
@@ -409,6 +457,7 @@ function renderHome(){
   const pct= total>0 ? Math.min(100, md.exp/total*100) : 0;
   const remain= total-md.exp;
   const catRows=Object.entries(md.byCat).sort((a,b)=>b[1]-a[1]);
+  const dayRows=dailyExpenseData(curMonth), maxDay=Math.max(...dayRows.map(d=>d.amount),1);
   const hasBg=!!S.settings.bgImage;
   const view=document.getElementById('view');
   view.innerHTML=`
@@ -432,6 +481,8 @@ function renderHome(){
       <div class="mini clickable" id="toAcc"><div class="k"><span class="dot" style="background:#8b5cf6"></span>总资产 ›</div><div class="v">¥${fmt(totalAssets())}</div></div>
       <div class="mini"><div class="k"><span class="dot" style="background:#3b82f6"></span>本月结余</div><div class="v ${md.inc-md.exp>=0?'inc':''}">¥${fmt(md.inc-md.exp)}</div></div>
     </div>
+    <div class="sec"><h3>每日花销</h3><button class="link" id="toDaily">全部 ›</button></div>
+    ${dayRows.length?`<div class="daily">${dayRows.map(d=>dayRow(d,maxDay)).join('')}</div>`:`<div class="empty" style="padding:16px">这个月还没有每日花销</div>`}
     <div class="sec"><h3>分类支出</h3><button class="link" id="toStats">查看统计 ›</button></div>
     ${catRows.length?`<div class="cats">${catRows.map(([n,v])=>{
         const m=catMeta(n); const p=md.exp>0?Math.round(v/md.exp*100):0;
@@ -443,6 +494,8 @@ function renderHome(){
   view.querySelector('#monthSel')?.addEventListener('change',e=>{curMonth=e.target.value;renderHome();});
   view.querySelector('#toStats')?.addEventListener('click',()=>go('stats'));
   view.querySelector('#toAll')?.addEventListener('click',openList);
+  view.querySelector('#toDaily')?.addEventListener('click',()=>openList({month:curMonth}));
+  view.querySelectorAll('.day-row').forEach(b=>b.addEventListener('click',()=>openList({day:b.dataset.day})));
   view.querySelector('#toAcc')?.addEventListener('click',()=>openAccounts(()=>{save();render();}));
   view.querySelectorAll('.del').forEach(b=>b.addEventListener('click',()=>{ if(confirm('删除这笔账单？')){S.tx=S.tx.filter(t=>t.id!==b.dataset.id); save(); render();} }));
 }
@@ -477,6 +530,7 @@ function billRow(t){
 function renderStats(){
   const md=monthData(curMonth);
   const rows=Object.entries(md.byCat).sort((a,b)=>b[1]-a[1]);
+  const dayRows=dailyExpenseData(curMonth), maxDay=Math.max(...dayRows.map(d=>d.amount),1);
   const total=md.exp;
   const r=54, C=2*Math.PI*r;
   let off=0;
@@ -521,6 +575,8 @@ function renderStats(){
     <div class="trend">${days.map(d=>`<div class="d"><div class="b ${d.v<=0?'zero':''}" style="height:${d.v>0?Math.max(8,d.v/maxD*80):3}%"></div><div class="lb">${d.label}</div></div>`).join('')}</div>
     <div class="sec"><h3>近 6 个月支出</h3><span style="font-size:11px;color:var(--muted)">每月</span></div>
     <div class="trend">${mon.map(d=>`<div class="d"><div class="b ${d.v<=0?'zero':''}" style="height:${d.v>0?Math.max(8,d.v/maxM*80):3}%"></div><div class="lb">${d.label}</div></div>`).join('')}</div>
+    <div class="sec"><h3>每日花销</h3><span style="font-size:11px;color:var(--muted)">${dayRows.length} 天</span></div>
+    ${dayRows.length?`<div class="daily">${dayRows.map(d=>dayRow(d,maxDay)).join('')}</div>`:'<div class="empty" style="padding:16px">本月还没有每日花销</div>'}
     <div class="sec"><h3>本月账单</h3><span style="font-size:11px;color:var(--muted)">${md.arr.length} 笔</span></div>
     ${md.arr.length?`<div class="bills">${md.arr.map(billRow).join('')}</div>`:`<div class="empty">本月还没有账单</div>`}
   `;
@@ -528,6 +584,7 @@ function renderStats(){
     const opts=[...new Set([...S.tx.map(t=>monthKey(t.ts)), nowMonth(), curMonth])].sort().reverse();
     const pick=prompt('选择月份（如 2025-12）：', curMonth); if(pick && /^\d{4}-\d{2}$/.test(pick)){curMonth=pick; renderStats();}
   });
+  view.querySelectorAll('.day-row').forEach(b=>b.addEventListener('click',()=>openList({day:b.dataset.day})));
   view.querySelectorAll('.del').forEach(b=>b.addEventListener('click',()=>{ if(confirm('删除这笔账单？')){S.tx=S.tx.filter(t=>t.id!==b.dataset.id); save(); render();} }));
 }
 
@@ -627,7 +684,7 @@ function renderSettings(){
     <div class="sec"><h3>账户</h3></div>
     <div class="group">
       <div class="grow">
-        <div class="gl"><span>账户与转账</span><span class="sub">现金 / 微信 / 支付宝 / 银行卡，查看余额、记录转账</span></div>
+        <div class="gl"><span>账户与转账</span><span class="sub">现金 / 微信 / 支付宝 / 银行卡，可设默认账户、记录转账</span></div>
         <button class="btn primary" id="mngAcc">管理</button>
       </div>
     </div>
@@ -782,8 +839,8 @@ function renderSettings(){
 /* ==================== 记一笔 ==================== */
 let draft=null;
 function openAdd(existing){
-  draft = existing || {type:'expense', cat:null, amount:'', note:'', ts:Date.now(), accountId:S.accounts[0]?.id};
-  if(!draft.accountId || !S.accounts.some(a=>a.id===draft.accountId)) draft.accountId=S.accounts[0]?.id;
+  draft = existing || {type:'expense', cat:null, amount:'', note:'', ts:Date.now(), accountId:defaultAccId()};
+  if(!draft.accountId || !S.accounts.some(a=>a.id===draft.accountId)) draft.accountId=defaultAccId();
   const panel=document.getElementById('panel');
   const d0=new Date(draft.ts||Date.now());
   const timeVal=pad(d0.getHours())+':'+pad(d0.getMinutes());
@@ -797,7 +854,7 @@ function openAdd(existing){
     <div class="sec"><h3>选择分类</h3><button class="link" id="manageCats">管理分类 ›</button></div>
     <div class="s2-grid" id="catGrid"></div>
     <div class="field"><span class="k">🎯 分类</span><span id="catText" style="font-weight:600;color:var(--muted)">未选择</span></div>
-    <div class="field"><span class="k">💳 账户</span><select id="accSel">${S.accounts.map(a=>`<option value="${esc(a.id)}" ${a.id===draft.accountId?'selected':''}>${a.i} ${esc(a.n)}</option>`).join('')}</select></div>
+    <div class="field"><span class="k">💳 账户</span><span class="acc-right"><select id="accSel" style="direction:ltr">${S.accounts.map(a=>`<option value="${esc(a.id)}" ${a.id===draft.accountId?'selected':''}>${a.i} ${esc(a.n)}${a.id===defaultAccId()?'（默认）':''}</option>`).join('')}</select><button type="button" class="acc-def-btn" id="setDefAcc" ${draft.accountId===defaultAccId()?'disabled':''}>${draft.accountId===defaultAccId()?'默认 ✓':'设为默认'}</button></span></div>
     <div class="field"><span class="k">✏️ 备注</span><input id="noteInput" placeholder="写点什么…" maxlength="40" value="${esc(draft.note||'')}"></div>
     <div class="field"><span class="k">📅 时间</span><input id="timeInput" type="time" value="${timeVal}" style="flex:0 0 auto"></div>
     <div class="keypad" id="keypad"></div>
@@ -852,7 +909,15 @@ function openAdd(existing){
   });
   panel.querySelector('#sheetCancel').addEventListener('click',closeSheet);
   panel.querySelector('#sheetSave').addEventListener('click',()=>{ if(saveDraft()) closeSheet(); });
-  panel.querySelector('#accSel').addEventListener('change',e=>{ draft.accountId=e.target.value; });
+  panel.querySelector('#accSel').addEventListener('change',e=>{
+    draft.accountId=e.target.value;
+    const b=panel.querySelector('#setDefAcc'); if(b){ const on=draft.accountId===defaultAccId(); b.textContent=on?'默认 ✓':'设为默认'; b.disabled=on; }
+  });
+  panel.querySelector('#setDefAcc').addEventListener('click',()=>{
+    S.settings.defaultAccountId=draft.accountId; save();
+    panel.querySelector('#accSel').innerHTML=S.accounts.map(a=>`<option value="${esc(a.id)}" ${a.id===draft.accountId?'selected':''}>${a.i} ${esc(a.n)}${a.id===defaultAccId()?'（默认）':''}</option>`).join('');
+    const b=panel.querySelector('#setDefAcc'); b.textContent='默认 ✓'; b.disabled=true;
+  });
   document.getElementById('sheet').classList.add('on');
 }
 function closeSheet(){ document.getElementById('sheet').classList.remove('on'); draft=null; }
@@ -954,14 +1019,16 @@ function renderAccSheet(){
       <div class="label"><span>总资产</span><span style="opacity:.85">${S.accounts.length} 个账户</span></div>
       <div class="amount"><small>¥</small>${fmt(totalAssets())}</div>
     </div>
-    <div class="sec"><h3>我的账户</h3><span style="font-size:11px;color:var(--muted)">右侧填初始余额</span></div>
+    <div class="sec"><h3>我的账户</h3><span style="font-size:11px;color:var(--muted)">点 ★ 设为默认账户 · 右侧填初始余额</span></div>
     <div style="display:flex;flex-direction:column;gap:8px;overflow-y:auto;flex:1;min-height:60px">
       ${S.accounts.map(a=>{
         const used=S.tx.some(t=>t.type==='transfer'?(t.from===a.id||t.to===a.id):t.accountId===a.id);
         const bal=accBalance(a.id);
+        const isDef=defaultAccId()===a.id;
         return `<div class="catm-item">
           <div class="ic" style="background:${a.c}22">${a.i}</div>
           <div class="nm">${esc(a.n)}<span class="used">余额 ${bal<0?'-':''}¥${fmt(Math.abs(bal))}</span></div>
+          <button class="defstar ${isDef?'':'off'}" data-defacc="${esc(a.id)}" title="${isDef?'当前默认账户':'设为默认账户'}">${isDef?'★':'☆'}</button>
           <input type="number" class="acc-init" data-init="${esc(a.id)}" value="${a.init||0}" title="初始余额" style="width:76px;border:1px solid var(--line);background:var(--field);color:var(--text);border-radius:9px;padding:5px 6px;font-size:11px;text-align:right;outline:none;font-family:inherit">
           <button class="rm" data-delacc="${esc(a.id)}" title="${used?'有账单使用，不能删除':'删除账户'}" ${used||S.accounts.length<=1?'disabled':''}>✕</button>
         </div>`;
@@ -996,11 +1063,15 @@ function renderAccSheet(){
     const a=S.accounts.find(x=>x.id===inp.dataset.init); if(!a) return;
     a.init=Number(inp.value)||0; save(); render(); renderAccSheet();
   }));
+  panel.querySelectorAll('[data-defacc]').forEach(b=>b.addEventListener('click',()=>{
+    S.settings.defaultAccountId=b.dataset.defacc; save(); render(); renderAccSheet();
+  }));
   panel.querySelectorAll('[data-delacc]').forEach(b=>b.addEventListener('click',()=>{
     const id=b.dataset.delacc; const a=accMeta(id);
     if(S.accounts.length<=1){ alert('至少保留一个账户'); return; }
     if(!confirm(`删除账户「${a.n}」？`)) return;
     S.accounts=S.accounts.filter(x=>x.id!==id);
+    if(S.settings.defaultAccountId===id) S.settings.defaultAccountId=S.accounts[0]?.id||null;
     save(); render(); renderAccSheet();
   }));
   panel.querySelector('#addAcc').addEventListener('click',()=>{
@@ -1026,8 +1097,9 @@ function renderAccSheet(){
 
 /* ==================== 全部账单 / 搜索 ==================== */
 let listState=null;
-function openList(){
-  listState={q:'', type:'all', month:'all'};
+function openList(opts={}){
+  const day=opts.day||'all';
+  listState={q:'', type:opts.type||'all', month:opts.month||(day!=='all'?day.slice(0,7):'all'), day};
   renderListSheet();
   document.getElementById('listSheet').classList.add('on');
 }
@@ -1035,6 +1107,7 @@ function closeList(){ document.getElementById('listSheet').classList.remove('on'
 function renderListSheet(){
   const panel=document.getElementById('listPanel');
   const months=[...new Set(S.tx.map(t=>monthKey(t.ts)))].sort().reverse();
+  const days=[...new Set(S.tx.filter(t=>listState.month==='all'||monthKey(t.ts)===listState.month).map(t=>todayStr(new Date(t.ts))))].sort().reverse();
   panel.innerHTML=`
     <div class="s2-top"><button class="cancel" id="listClose">关闭</button><div class="t">全部账单</div><span style="width:36px"></span></div>
     <div class="field" style="padding:9px 12px"><span class="k">🔍</span><input id="qInput" style="text-align:left" placeholder="搜索备注 / 分类 / 账户 / 金额" value="${esc(listState.q)}"></div>
@@ -1044,10 +1117,11 @@ function renderListSheet(){
       <button data-t="income" class="${listState.type==='income'?'on':''}">收入</button>
       <button data-t="transfer" class="${listState.type==='transfer'?'on':''}">转账</button>
     </div>
-    <div style="display:flex;align-items:center;gap:8px;justify-content:space-between">
+    <div style="display:flex;align-items:center;gap:8px">
       <select class="sel" id="listMonth"><option value="all" ${listState.month==='all'?'selected':''}>全部月份</option>${months.map(m=>`<option value="${m}" ${listState.month===m?'selected':''}>${monthLabel(m)}</option>`).join('')}</select>
-      <span id="listSum" style="font-size:12px;color:var(--muted)"></span>
+      <select class="sel" id="listDay"><option value="all" ${listState.day==='all'?'selected':''}>全部日期</option>${days.map(d=>`<option value="${d}" ${listState.day===d?'selected':''}>${dayLabelOf(d)} · ${d.slice(5).replace('-','/')}</option>`).join('')}</select>
     </div>
+    <div id="listSum" style="font-size:12px;color:var(--muted);margin-top:-4px"></div>
     <div class="page" style="padding:0;gap:8px;overflow-y:auto;flex:1;min-height:100px"><div class="bills" id="listBills"></div></div>
   `;
   const box=panel.querySelector('#listBills');
@@ -1056,6 +1130,7 @@ function renderListSheet(){
     const list=S.tx.filter(t=>{
       if(st.type!=='all' && t.type!==st.type) return false;
       if(st.month!=='all' && monthKey(t.ts)!==st.month) return false;
+      if(st.day!=='all' && todayStr(new Date(t.ts))!==st.day) return false;
       if(kw){
         const hay=[t.note||'', t.cat||'',
           t.type==='transfer'?accMeta(t.from).n+' '+accMeta(t.to).n:accMeta(t.accountId).n,
@@ -1080,7 +1155,12 @@ function renderListSheet(){
     panel.querySelectorAll('#listTypeSeg button').forEach(x=>x.classList.toggle('on',x===b));
     draw();
   });
-  panel.querySelector('#listMonth').addEventListener('change',e=>{ listState.month=e.target.value; draw(); });
+  panel.querySelector('#listMonth').addEventListener('change',e=>{
+    listState.month=e.target.value;
+    if(listState.day!=='all' && listState.day.slice(0,7)!==listState.month) listState.day='all';
+    renderListSheet();
+  });
+  panel.querySelector('#listDay').addEventListener('change',e=>{ listState.day=e.target.value; draw(); });
   draw();
 }
 
@@ -1207,6 +1287,34 @@ function saveDraft(){
   return true;
 }
 
+/* ==================== 桌面版：自动添加到桌面 ==================== */
+function qingjiDesktopEnhance(){
+  if(!window.qingjiDesktop || tab!=='settings') return;
+  const view=document.getElementById('view');
+  if(!view || view.querySelector('#desktopAddCard')) return;
+  const card=document.createElement('div');
+  card.id='desktopAddCard';
+  card.innerHTML=`<div class="sec"><h3>添加到桌面</h3></div>
+    <div class="group">
+      <div class="grow">
+        <div class="gl"><span>桌面快捷方式</span><span class="sub" id="deskHint">在桌面创建「轻记」快捷方式，双击直接打开软件（启动软件时也会自动创建）</span></div>
+        <button class="btn primary" id="addDesk">添加到桌面</button>
+      </div>
+    </div>`;
+  view.appendChild(card);
+  const btn=card.querySelector('#addDesk'), hint=card.querySelector('#deskHint');
+  window.qingjiDesktop.getShortcutStatus().then(st=>{
+    if(st && st.exists){ btn.textContent='重新添加到桌面'; hint.textContent='已在桌面创建快捷方式：'+st.path; }
+  }).catch(()=>{});
+  btn.addEventListener('click', async ()=>{
+    btn.disabled=true; btn.textContent='添加中…';
+    try{
+      const r=await window.qingjiDesktop.addDesktopShortcut(true);
+      if(r && r.ok){ btn.textContent='已在桌面'; alert('已自动添加到桌面：\n'+r.path); hint.textContent='已在桌面创建快捷方式：'+r.path; }
+      else { btn.disabled=false; btn.textContent='添加到桌面'; alert('添加失败：'+((r&&r.error)||'未知错误')); }
+    }catch(err){ btn.disabled=false; btn.textContent='添加到桌面'; alert('添加失败：'+err.message); }
+  });
+}
 /* ==================== 路由 ==================== */
 let tab='home';
 function go(t){ if(t==='add'){ openAdd(); return; } tab=t; location.hash='#'+t; render(); }
@@ -1217,6 +1325,7 @@ function render(){
   else if(tab==='budget') renderBudget();
   else renderSettings();
   applyTheme();
+  qingjiDesktopEnhance();
 }
 document.getElementById('nav').addEventListener('click',e=>{
   const b=e.target.closest('.item'); if(b) go(b.dataset.tab);
